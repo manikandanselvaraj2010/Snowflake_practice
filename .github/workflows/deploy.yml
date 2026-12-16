@@ -1,9 +1,13 @@
-name: Deploy SQL to Snowflake (Key-Pair)
+name: Deploy All Snowflake Objects (DDL, DML, Views)
 
 on:
   push:
     branches:
       - main
+    paths:
+      - "sql/**/*.sql"
+      - ".github/workflows/deploy.yml"
+  workflow_dispatch:
 
 jobs:
   deploy:
@@ -17,7 +21,7 @@ jobs:
         with:
           cli-version: "latest"
 
-      - name: Run SQL Script
+      - name: Deploy DDL, DML, and Views in Order
         env:
           SNOWFLAKE_ACCOUNT: ${{ secrets.SNOWFLAKE_ACCOUNT }}
           SNOWFLAKE_USER: ${{ secrets.SNOWFLAKE_USER }}
@@ -27,9 +31,19 @@ jobs:
           SNOWFLAKE_DATABASE: ${{ secrets.SNOWFLAKE_DATABASE }}
           SNOWFLAKE_SCHEMA: ${{ secrets.SNOWFLAKE_SCHEMA }}
         run: |
+          set -euo pipefail
           echo "$SNOWFLAKE_PRIVATE_KEY_RAW" > /tmp/rsa_key.p8
           chmod 600 /tmp/rsa_key.p8
-          snow sql -f "create_employee.sql" \
-            --temporary-connection \
-            --authenticator SNOWFLAKE_JWT \
-            --private-key-file /tmp/rsa_key.p8
+
+          for folder in sql/01_ddl sql/02_dml sql/03_views; do
+            if [ -d "$folder" ]; then
+              echo "=== Processing folder: $folder ==="
+              while IFS= read -r file; do
+                echo "Deploying: $file"
+                snow sql -f "$file" \
+                  --temporary-connection \
+                  --authenticator SNOWFLAKE_JWT \
+                  --private-key-file /tmp/rsa_key.p8
+              done < <(find "$folder" -maxdepth 1 -type f -name "*.sql" | sort -V)
+            fi
+          done
